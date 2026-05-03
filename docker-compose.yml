@@ -1,0 +1,131 @@
+version: '3.8'
+ 
+services:
+ 
+  # ─── LOG GENERATOR SERVICES 
+ 
+  web-service:
+    build: ./web-service        
+    container_name: web-service
+    volumes:
+      - logs-volume:/var/log/services   
+    networks:
+      - monitoring-net
+    restart: unless-stopped     
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"         
+        max-file: "3"
+ 
+  auth-service:
+    build: ./auth-service
+    container_name: auth-service
+    volumes:
+      - logs-volume:/var/log/services
+    networks:
+      - monitoring-net
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+ 
+  db-service:
+    build: ./db-service
+    container_name: db-service
+    volumes:
+      - logs-volume:/var/log/services
+    networks:
+      - monitoring-net
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+ 
+  # ─── LOG COLLECTION ───────────────────────────────────────────────
+ 
+  promtail:
+    image: grafana/promtail:2.9.0    
+    container_name: promtail
+    volumes:
+      - logs-volume:/var/log/services:ro  
+      - ./promtail/config.yml:/etc/promtail/config.yml  
+    command: -config.file=/etc/promtail/config.yml
+    networks:
+      - monitoring-net
+    restart: unless-stopped
+    depends_on:
+      - loki                      
+ 
+  # ─── LOG STORAGE ──────────────────────────────────────────────────
+ 
+  loki:
+    image: grafana/loki:2.9.0
+    container_name: loki
+    ports:
+      - "3100:3100"               
+    volumes:
+      - ./loki/config.yml:/etc/loki/local-config.yaml
+      - loki-data:/loki           
+    command: -config.file=/etc/loki/local-config.yaml
+    networks:
+      - monitoring-net
+    restart: unless-stopped
+ 
+  # ─── ALERT DETECTION ──────────────────────────────────────────────
+ 
+  alert-manager:
+    build: ./alert-manager
+    container_name: alert-manager
+    ports:
+      - "5000:5000"               
+    networks:
+      - monitoring-net
+    restart: unless-stopped
+    depends_on:
+      - loki
+    environment:
+      - LOKI_URL=http://loki:3100
+      - ERROR_THRESHOLD=5
+      - CHECK_INTERVAL=30
+ 
+  # ─── VISUALIZATION ────────────────────────────────────────────────
+ 
+  grafana:
+    image: grafana/grafana:10.2.0
+    container_name: grafana
+    ports:
+      - "3000:3000"              
+    volumes:
+      - grafana-data:/var/lib/grafana     
+      - ./grafana/provisioning:/etc/grafana/provisioning  
+      - ./grafana/grafana.ini:/etc/grafana/grafana.ini
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin123
+      - GF_USERS_ALLOW_SIGN_UP=false
+    networks:
+      - monitoring-net
+    restart: unless-stopped
+    depends_on:
+      - loki
+ 
+# ─── VOLUMES ──────────────────────────────────────────────────────────
+ 
+volumes:
+  logs-volume:
+    driver: local     
+  loki-data:
+    driver: local
+  grafana-data:
+    driver: local
+ 
+# ─── NETWORKS ─────────────────────────────────────────────────────────
+ 
+networks:
+  monitoring-net:
+    driver: bridge    
+    name: monitoring-net
